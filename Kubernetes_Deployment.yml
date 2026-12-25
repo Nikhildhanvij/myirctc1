@@ -1,0 +1,23 @@
+appVersion: apps/v1
+kind: deployment
+metadata:
+  name: nikhil-regapp
+  lables:
+     app: regapp
+
+spec:
+  replicas: 4
+  selector:
+  matchLable:
+     app: regapp
+  template:
+     metadata: 
+        labels:
+          app: regapp
+spec:
+  containers:
+  - name: regapp
+    image: nikhildhanvij29/regapp
+    imagePullPolicy: always
+    ports:
+    - containerport: 8080
