@@ -1,0 +1,144 @@
+// Define the URL of the Artifactory registry
+def registry = 'https://trialinfo3y.jfrog.io'
+
+pipeline {
+    agent any
+
+    tools {
+        maven 'M2_HOME'   // make sure this name matches Jenkins Global Tool Config
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                git branch: 'main',
+                url: 'https://github.com/SaiDevOpsFaculty/myirctc.git'
+            }
+        }
+
+        stage("Build") {
+            steps {
+                echo "----------- build started ----------"
+                sh 'mvn clean package -DskipTests'
+                echo "----------- build completed ----------"
+            }
+        }
+
+        stage("Test") {
+            steps {
+                echo "----------- unit test started ----------"
+                sh 'mvn test'
+                echo "----------- unit test completed ----------"
+            }
+        }
+
+        stage("QA") {
+            steps {
+                withSonarQubeEnv('saidemy-sonarqube-server') {
+                    sh '''
+                    mvn org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                      -Dsonar.organization=saidemydevopskey \
+                      -Dsonar.projectKey=saidemydevopskey_saidemyproject \
+                      -Dsonar.projectName=saidemyproject
+                    '''
+                }
+            }
+        }
+
+        stage("Artifact Publish") {
+            steps {
+                script {
+                    echo '<--------------- Publish Started --------------->'
+
+                    def server = Artifactory.newServer(
+                        url: "${registry}/artifactory",
+                        credentialsId: "artifact-cred"
+                    )
+
+                    def properties = "buildid=${env.BUILD_ID};commitid=${env.GIT_COMMIT}"
+
+                    def uploadSpec = """{
+                        "files": [
+                            {
+                                "pattern": "target/*.war",
+                                "target": "sai-libs-release-local/",
+                                "props": "${properties}"
+                            }
+                        ]
+                    }"""
+
+                    def buildInfo = server.upload(uploadSpec)
+                    server.publishBuildInfo(buildInfo)
+
+                    echo '<--------------- Publish Ended --------------->'
+                }
+            }
+        }
+
+        stage('Docker Image with Artifact') {
+            steps {
+                sshPublisher(
+                    publishers: [
+                        sshPublisherDesc(
+                            configName: 'ansible-server',
+                            transfers: [
+                                sshTransfer(
+                                    sourceFiles: 'target/*.war',
+                                    removePrefix: 'target/',
+                                    remoteDirectory: '//opt//docker',
+                                    execCommand: '''
+                                    cd /opt/docker
+                                    ansible-playbook -i /opt/docker/hosts /opt/docker/create_image_regapp.yml
+                                    '''
+                                )
+                            ],
+                            verbose: true
+                        )
+                    ]
+                )
+            }
+        }
+    }
+
+    // ✅ Trigger CD ONLY if everything is SUCCESS
+    post {
+        success {
+            echo "CI Successful → Triggering CD Job"
+            build job: 'Pipeline_RegApp_CD_Job', wait: false
+        }
+    }
+}
+
+=============================================
+
+pipeline {
+    agent any
+
+    stages {
+        stage('Deployment') {
+            steps {
+                sshPublisher(
+                    publishers: [
+                        sshPublisherDesc(
+                            configName: 'ansible-server',  // same name as in your freestyle
+                            transfers: [
+                                sshTransfer(
+                                    sourceFiles: '',   // keep empty if not sending files
+                                    removePrefix: '',
+                                    remoteDirectory: '',
+                                    execCommand: '''
+                                    ansible-playbook -i /opt/docker/hosts /opt/docker/kube_deploy.yml
+                                    '''
+                                )
+                            ],
+                            verbose: true
+                        )
+                    ]
+                )
+            }
+        }
+    }
+}
+
+==================================
