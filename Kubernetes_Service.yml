@@ -1,0 +1,14 @@
+apiversion: v1
+kind: service
+metadata:
+   name: nikhil-server
+
+spec:
+  selector: 
+    app: regapp
+  
+  ports:
+    - port: 80
+      targetPort: 8080
+
+  type: LoadBalancer
